@@ -1194,6 +1194,48 @@ general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
 LITELLM_CONFIG_FOOTER
 
+    # Router hygiene (ticket 4): bounded retries and cooldown so a saturated
+    # or dead worker is drained instead of hang-amplified. Simple-shuffle is
+    # LiteLLM's recommended default; per-request budgets come from
+    # scripts/issue-key.sh at key-issuance time.
+    #
+    # EXPERIMENTAL: session affinity (research/multi-user-deployment-strategy.md
+    # §6/§8) pins a client session to one worker deployment so its prefix
+    # cache stays warm across turns. Source-verified against plain http
+    # api_base endpoints (litellm#47482) but NOT yet verified on our
+    # hardware. Opt in per lab: lab.gateway.experimental_session_affinity:
+    # true in inventory.yaml. With affinity on, allowed_fails drops to 0
+    # (a failing deployment repins the session immediately instead of
+    # routing retries back into a dead pin — litellm#47514/#48134).
+    local affinity
+    affinity=$(yq eval '.lab.gateway.experimental_session_affinity // "false"' "${INVENTORY_FILE}" 2>/dev/null || echo "false")
+    if [ "${affinity}" = "true" ]; then
+        cat >> "${config_file}" << 'LITELLM_CONFIG_FOOTER'
+
+# EXPERIMENTAL — unverified on hardware; see scripts/test-experimental.sh
+router_settings:
+  routing_strategy: simple-shuffle
+  allowed_fails: 0
+  cooldown_time: 30
+  num_retries: 2
+  request_timeout: 600
+  session_affinity_repin_on_failover: true
+  optional_pre_call_checks:
+    - session_affinity
+LITELLM_CONFIG_FOOTER
+        log_warn "EXPERIMENTAL session affinity ENABLED in LiteLLM config (inventory lab.gateway.experimental_session_affinity). Not yet hardware-verified — run scripts/test-experimental.sh after deploy."
+    else
+        cat >> "${config_file}" << 'LITELLM_CONFIG_FOOTER'
+
+router_settings:
+  routing_strategy: simple-shuffle
+  allowed_fails: 3
+  cooldown_time: 30
+  num_retries: 2
+  request_timeout: 600
+LITELLM_CONFIG_FOOTER
+    fi
+
     # Env-credential login (UI_USERNAME/UI_PASSWORD) is bootstrap-only:
     # enabled until a DB-backed proxy-admin account has been provisioned
     # (marker: ${SECRETS_DIR}/env_login_disabled), then permanently off.

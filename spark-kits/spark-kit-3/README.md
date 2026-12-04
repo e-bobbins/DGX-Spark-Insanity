@@ -112,6 +112,24 @@ curl http://<hub-ip>:4000/v1/chat/completions \
 
 Any OpenAI client works the same way: base URL + key + model name.
 
+## Issue keys to real users
+
+The master key is for admins. End users (students) get virtual keys scoped
+to one model alias with optional rate budgets — free LiteLLM core:
+
+```bash
+# Simple key, default model from inventory:
+./scripts/issue-key.sh --user student-01
+
+# Key limited to the coder model, 30 requests/min, 200k tokens/min, $10 cap:
+./scripts/issue-key.sh --user student-02 --models "qwen3.6-35b-a3b-nvfp4" \
+    --rpm 30 --tpm 200000 --max-budget 10.0 --duration 90d
+```
+
+Requests for any other model alias are rejected (and hidden) for that key.
+The admin UI (master key) manages revocation and shows per-key usage and
+cached-token ratios.
+
 ## Check that everything works
 
 ```bash
@@ -121,6 +139,49 @@ Any OpenAI client works the same way: base URL + key + model name.
 Reports pass/fail per check: containers up, firewall rules, secret file
 permissions, and that the endpoint rejects requests without a key. It never
 prints secret values, so the output is safe to paste into a ticket.
+
+## Experimental features (explicitly NOT verified yet)
+
+Everything in the standard deploy is configuration we have either verified
+or inherited from known-good practice. One feature is **source-verified but
+NOT hardware-verified**, and it is off unless you opt in:
+
+- **Session affinity** — pins a user's session to one worker node so the
+  node's prefix cache stays warm across their turns (~45–60 s of prefill
+  skipped per turn for a 100K-token coding-agent context). LiteLLM
+  implements this as a router pre-call check; it is proven against plain
+  HTTP endpoints in litellm#47482, but nobody has run it on this kit.
+
+To test it:
+
+1. Set in `inventory.yaml`:
+
+   ```yaml
+   lab:
+     gateway:
+       experimental_session_affinity: true
+   ```
+
+2. Redeploy the hub. The generated `generated/litellm-config.yaml` will
+   contain `optional_pre_call_checks: [session_affinity]` under
+   `router_settings` (plus `allowed_fails: 0` — a failing node repins
+   immediately instead of retrying into a dead pin).
+3. Run the verification script from a machine that can reach the LiteLLM
+   port AND each worker's vLLM port directly (run it ON the hub for the
+   vLLM metrics to be reachable):
+
+   ```bash
+   ./scripts/test-experimental.sh --base-url http://<hub-ip>:4000
+   ```
+
+4. Record the output. **PASS on every check = promote the feature** (and
+   flip this doc). **FAIL = fall back**: set the flag to `false`, redeploy —
+   plain round-robin routing remains fully functional. Never leave it
+   enabled with a failing verification.
+
+Claude Code, Codex and OpenCode send session headers automatically; no
+client configuration is needed for affinity. Requests without a session ID
+round-robin as usual.
 
 ## Undo it
 
