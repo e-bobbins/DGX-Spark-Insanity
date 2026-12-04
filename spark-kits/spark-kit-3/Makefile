@@ -1,6 +1,6 @@
 # Makefile for DGX Spark LLM Stack - Spark Kit 3
 
-.PHONY: help deploy verify rollback clean
+.PHONY: help deploy verify benchmark rollback clean
 
 # Default inventory file
 INVENTORY ?= inventory.yaml
@@ -33,6 +33,9 @@ verify-hub: ## Verify hub node only
 
 verify-workers: ## Verify all worker nodes
 	./scripts/verify.sh --workers
+
+benchmark: ## Run verdict-based performance benchmark (needs --base-url/--api-key)
+	./scripts/benchmark.sh $(BENCH_ARGS)
 
 rollback: ## Rollback deployment on current node (sudo mode)
 	@echo "Rolling back deployment..."
