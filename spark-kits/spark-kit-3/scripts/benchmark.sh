@@ -53,7 +53,7 @@ THRESH_HANGS_FAIL=0      # hung requests (no first token) always DEGRADE
 # key scheduler counters are captured before/after each run - the primary
 # KV-preemption diagnosis (research/vllm-v1-scheduler-agentic-concurrency-dgx-spark.md).
 VLLM_METRICS_URL="${VLLM_METRICS_URL:-}"
-METRICS_GREP='vllm:(num_preemptions|kv_cache_usage_perc|num_requests_waiting|num_requests_running)'
+METRICS_GREP='vllm:(num_preemptions|kv_cache_usage_perc|num_requests_waiting|num_requests_running|gpu_prefix_cache_hit_rate|gpu_prefix_cache_queries)'
 
 snapshot_metrics() {
   local tag="$1"
@@ -220,6 +220,22 @@ run_scenario() {
 
   printf '  %-8s requests=%d errors=%d hangs=%d p95_TTFT=%ss tok/s=%s cached_tokens=%s\n' \
     "${verdict}" "${n}" "${errs}" "${hangs}" "${p95ttft}" "${tps}" "${cache_tok}"
+
+  # Prefix-cache evidence (ticket 3): benchmark prompts are deterministic,
+  # so identical prompts within a scenario should report cached prompt
+  # tokens from the second request on. Zero cached tokens with 200s means
+  # either prompt_tokens_details is being stripped upstream or the cache
+  # is off. Note: a single-request scenario (concurrency=1) legitimately
+  # reports 0 on its first run; the metric snapshot carries the counters.
+  local sum_prompt
+  sum_prompt=$(jq -s '[.[] | .usage.prompt_tokens // 0] | add' "${outfile}")
+  if [ "${verdict}" != "FAIL" ] && [ "${n}" -gt 1 ]; then
+    if [ "$(awk -v c="${cache_tok}" 'BEGIN{print (c>0)?1:0}')" = "1" ]; then
+      echo "           prefix cache: ACTIVE (${cache_tok}/${sum_prompt} prompt tokens served from cache)"
+    else
+      echo "           prefix cache: NOT OBSERVED (0 cached of ${sum_prompt} prompt tokens) - check usage.prompt_tokens_details survives LiteLLM (ticket 3)"
+    fi
+  fi
 }
 
 # ---------------------------------------------------------------------------

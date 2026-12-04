@@ -83,4 +83,9 @@ trust_remote_code: false
 #   utilization + 262144 max len: 1.19M KV tokens, 17.7x concurrency,
 #   health 200, correct generation. Halves KV memory so extra concurrent
 #   agent contexts fit under the same 0.6 ceiling.
-extra_flags: "--quantization compressed-tensors --moe-backend flashinfer_cutlass --kv-cache-dtype fp8_e4m3"
+# --enable-prefix-caching: vLLM v1 has automatic prefix caching ON by
+#   default, but ticket 3 requires pinning it so a future vLLM bump or
+#   default flip cannot silently disable the single biggest lever for
+#   agentic load (turn 2+ skips re-prefill of the whole context). Pinned
+#   explicitly; verify.sh + benchmark.sh both check it stayed on.
+extra_flags: "--quantization compressed-tensors --moe-backend flashinfer_cutlass --kv-cache-dtype fp8_e4m3 --enable-prefix-caching"

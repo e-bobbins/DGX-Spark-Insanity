@@ -11,10 +11,16 @@
 #       [--models "qwen3.6-35b-a3b-nvfp4"] \
 #       [--rpm 30] [--tpm 200000] [--max-budget 10.0] \
 #       [--duration 30d] [--base-url http://10.0.0.30:4000] [--json]
+#   ./scripts/issue-key.sh --info "student-01"   # show a key's spend/usage
 #
 # Defaults for --models come from the inventory (the hub's recipe's
 # served_model_name). Defaults for --base-url: http://<hub ip from
 # inventory>:4000.
+#
+# Usage visibility: every completion response carries a usage object with
+# prompt/completion tokens and prompt_tokens_details.cached_tokens (prefix
+# cache), so students can see their own per-request consumption. The
+# teacher sees totals per key via --info or the admin UI.
 #
 # Requires: bash, curl, jq, yq (scripts/ensure-yq.sh can install it).
 set -euo pipefail
@@ -25,7 +31,7 @@ INVENTORY_FILE="${KIT_DIR}/inventory.yaml"
 
 usage() { sed -n '2,25p' "${BASH_SOURCE[0]}"; exit 0; }
 
-USER_NAME="" MODELS="" RPM="" TPM="" MAX_BUDGET="" DURATION="" BASE_URL="" JSON_OUT=0
+USER_NAME="" MODELS="" RPM="" TPM="" MAX_BUDGET="" DURATION="" BASE_URL="" JSON_OUT=0 INFO_MODE=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --user) USER_NAME="$2"; shift 2 ;;
@@ -36,6 +42,7 @@ while [ $# -gt 0 ]; do
         --duration) DURATION="$2"; shift 2 ;;
         --base-url) BASE_URL="$2"; shift 2 ;;
         --json) JSON_OUT=1; shift ;;
+        --info) INFO_MODE=1; USER_NAME="$2"; shift 2 ;;
         --help|-h) usage ;;
         *) echo "Unknown option: $1" >&2; usage ;;
     esac
@@ -49,6 +56,28 @@ done
 KEY_FILE="${KIT_DIR}/secrets/litellm_master_key.txt"
 [ -s "${KEY_FILE}" ] || { echo "ERROR: ${KEY_FILE} missing/empty — deploy the hub first." >&2; exit 1; }
 MASTER_KEY="$(cat "${KEY_FILE}")"
+
+# --info: admin-side usage/spend lookup for one key alias.
+if [ "${INFO_MODE}" = "1" ]; then
+    # key/info responds with the key's metadata, spend, and budget state.
+    INFO="$(curl -fsS -m 15 "${BASE_URL}/key/info?key=${USER_NAME}" \
+        -H "Authorization: Bearer ${MASTER_KEY}" 2>/dev/null)"
+    if [ -z "${INFO}" ]; then
+        echo "ERROR: /key/info returned nothing for '${USER_NAME}'. The endpoint's" >&2
+        echo "shape varies between LiteLLM versions; the admin UI is the authoritative" >&2
+        echo "view of per-key spend and usage." >&2
+        exit 1
+    fi
+    echo "${INFO}" | jq '{key_alias: (.info.key_alias // .key_alias // empty),
+        spend: (.info.spend // .spend // empty),
+        max_budget: (.info.max_budget // .max_budget // empty),
+        tpm: (.info.tpm_limit // .tpm // empty),
+        rpm: (.info.rpm_limit // .rpm // empty),
+        models: (.info.models // .models // empty),
+        expires: (.info.expires // .expires // empty),
+        raw: .}'
+    exit 0
+fi
 
 # Default model alias: the hub node's recipe's served_model_name.
 if [ -z "${MODELS}" ]; then

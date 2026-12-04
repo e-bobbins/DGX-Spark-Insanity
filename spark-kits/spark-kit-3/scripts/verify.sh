@@ -302,6 +302,21 @@ verify_local_containers() {
         else
             log_check "vLLM shm size set" "FAIL"
         fi
+        # Prefix caching (ticket 3): the flag must be on the container
+        # command line (pinned in the recipe, not relying on vLLM defaults)
+        # and the cache metrics must be exposed on /metrics.
+        if docker inspect "${container_name}" --format '{{json .Config.Cmd}}' 2>/dev/null | grep -q -- "--enable-prefix-caching"; then
+            log_check "vLLM --enable-prefix-caching pinned on command line" "PASS"
+        else
+            log_check "vLLM --enable-prefix-caching pinned on command line (ticket 3)" "FAIL"
+        fi
+        local cache_metric
+        cache_metric=$(curl -sS -m 5 "http://localhost:${VLLM_PORT}/metrics" 2>/dev/null | grep -c "^vllm:gpu_prefix_cache" || true)
+        if [ "${cache_metric}" -gt 0 ] 2>/dev/null; then
+            log_check "vLLM prefix-cache metrics exposed on /metrics" "PASS"
+        else
+            log_check "vLLM prefix-cache metrics exposed on /metrics" "FAIL"
+        fi
         local nip
         nip=$(node_ip "${node_id}")
         if docker port "${container_name}" 2>/dev/null | grep -q "${nip}:${VLLM_PORT}"; then
