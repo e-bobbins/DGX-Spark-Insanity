@@ -34,16 +34,40 @@ if command -v shellcheck > /dev/null 2>&1; then
                "${KIT_DIR}/scripts/verify.sh" \
                "${KIT_DIR}/scripts/rollback.sh" \
                "${KIT_DIR}/scripts/ensure-yq.sh" \
-               "${KIT_DIR}/scripts/lib-driver.sh"
+               "${KIT_DIR}/scripts/lib-driver.sh" \
+               "${KIT_DIR}/scripts/lib-ui.sh"
     check "shellcheck clean" $?
 else
     echo "  [SKIP] shellcheck not installed"
 fi
 
-for script in "${KIT_DIR}/infrastructure/deploy.sh" "${KIT_DIR}/scripts/verify.sh" "${KIT_DIR}/scripts/rollback.sh" "${KIT_DIR}/scripts/ensure-yq.sh" "${KIT_DIR}/scripts/lib-driver.sh"; do
+for script in "${KIT_DIR}/infrastructure/deploy.sh" "${KIT_DIR}/scripts/verify.sh" "${KIT_DIR}/scripts/rollback.sh" "${KIT_DIR}/scripts/ensure-yq.sh" "${KIT_DIR}/scripts/lib-driver.sh" "${KIT_DIR}/scripts/lib-ui.sh"; do
     bash -n "$script"
     check "bash -n $(basename "$script")" $?
 done
+
+echo ""
+echo "=== lib-ui rendering modes (offline) ==="
+
+DEMO_PLAIN="$("${KIT_DIR}/scripts/lib-ui.sh" --demo 2>/dev/null)"
+case "${DEMO_PLAIN}" in
+    *"[01/04]"*|*"[1/4]"*) check "plain demo uses step prefixes" 0 ;;
+    *) check "plain demo uses step prefixes" 1 ;;
+esac
+if printf '%s' "${DEMO_PLAIN}" | grep -q $'\033'; then
+    check "plain demo has no ANSI escapes" 1
+else
+    check "plain demo has no ANSI escapes" 0
+fi
+check "plain demo issues a Next command" \
+    "$(printf '%s' "${DEMO_PLAIN}" | grep -q 'Next: ' ; echo $? )"
+
+DEMO_FANCY="$(UI_PLAIN_FORCE=0 "${KIT_DIR}/scripts/lib-ui.sh" --demo 2>/dev/null)"
+if printf '%s' "${DEMO_FANCY}" | grep -q $'\033\['; then
+    check "fancy demo renders (ANSI present)" 0
+else
+    check "fancy demo renders (ANSI present)" 1
+fi
 
 echo ""
 echo "=== Offline config-generation test (stubbed yq, no Docker) ==="
