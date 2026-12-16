@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # lib-ui.sh - Shared terminal UX layer for spark-kit-3 scripts.
 #
-# One visual language across deploy.sh, verify.sh, benchmark.sh,
-# issue-key.sh and rollback.sh. Two rendering modes, selected automatically:
+# Rendering modes, selected automatically:
 #
 #   TTY   installer-style: section banner, step checklist with ok/fail/skip
 #         marks, indented detail lines under the current step, and a
