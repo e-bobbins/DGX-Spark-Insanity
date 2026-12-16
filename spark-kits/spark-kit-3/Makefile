@@ -1,6 +1,6 @@
 # Makefile for DGX Spark LLM Stack - Spark Kit 3
 
-.PHONY: help deploy verify rollback clean
+.PHONY: help deploy verify benchmark issue-key test-experimental demo rollback clean
 
 # Default inventory file
 INVENTORY ?= inventory.yaml
@@ -33,6 +33,22 @@ verify-hub: ## Verify hub node only
 
 verify-workers: ## Verify all worker nodes
 	./scripts/verify.sh --workers
+
+benchmark: ## Run verdict-based performance benchmark (needs --base-url/--api-key)
+	./scripts/benchmark.sh $(BENCH_ARGS)
+
+issue-key: ## Issue a scoped virtual key: make issue-key ARGS="--user student-01 --rpm 30"
+	./scripts/issue-key.sh $(ARGS)
+
+test-experimental: ## Verify experimental features (session affinity) on hardware
+	./scripts/test-experimental.sh $(ARGS)
+
+demo: ## Show the kit's terminal UX without deploying anything (both modes)
+	@echo "=== TTY mode (forced, so it renders even piped) ==="
+	@UI_PLAIN_FORCE=0 ./scripts/lib-ui.sh --demo
+	@echo ""
+	@echo "=== Plain mode (what CI and piped logs see) ==="
+	@./scripts/lib-ui.sh --demo
 
 rollback: ## Rollback deployment on current node (sudo mode)
 	@echo "Rolling back deployment..."

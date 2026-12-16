@@ -112,6 +112,24 @@ curl http://<hub-ip>:4000/v1/chat/completions \
 
 Any OpenAI client works the same way: base URL + key + model name.
 
+## Issue keys to real users
+
+The master key is for admins. End users (students) get virtual keys scoped
+to one model alias with optional rate budgets — free LiteLLM core:
+
+```bash
+# Simple key, default model from inventory:
+./scripts/issue-key.sh --user student-01
+
+# Key limited to the coder model, 30 requests/min, 200k tokens/min, $10 cap:
+./scripts/issue-key.sh --user student-02 --models "qwen3.6-35b-a3b-nvfp4" \
+    --rpm 30 --tpm 200000 --max-budget 10.0 --duration 90d
+```
+
+Requests for any other model alias are rejected (and hidden) for that key.
+The admin UI (master key) manages revocation and shows per-key usage and
+cached-token ratios.
+
 ## Check that everything works
 
 ```bash
@@ -121,6 +139,90 @@ Any OpenAI client works the same way: base URL + key + model name.
 Reports pass/fail per check: containers up, firewall rules, secret file
 permissions, and that the endpoint rejects requests without a key. It never
 prints secret values, so the output is safe to paste into a ticket.
+
+## Benchmark the lab
+
+```bash
+./scripts/benchmark.sh --base-url http://<hub-ip>:4000 --api-key sk-...
+```
+
+Runs three scenarios (single, medium, slam — rising concurrency and prompt
+size) against the gateway and gives a verdict per scenario:
+
+- **PASS** — within thresholds.
+- **DEGRADED** — outside thresholds but nothing failed; a triage hint points
+  at the likely knob.
+- **FAIL** — errors, timeouts, or hung requests.
+
+Each run writes a machine-readable JSON artifact under `benchmark-results/`,
+so numbers can be compared across driver, recipe or config changes. The
+benchmark also confirms prefix caching is still on at the endpoint; a silent
+regression there is the single biggest agentic-load performance loss
+(see the Models section).
+
+## Terminal UX
+
+All kit scripts share one visual language, `scripts/lib-ui.sh`. It renders
+in two modes, chosen automatically:
+
+- **TTY** — installer-style: section banner, step checklist with ok / fail /
+  skip marks, indented detail lines, and a bottom status line with spinner
+  and elapsed time for long waits (model pulls, health checks).
+- **Plain** — quiet log polish: no ANSI escapes, timestamps kept, fixed-width
+  step prefixes like `[03/09]`, so piped output, CI logs and benchmark
+  artifacts stay machine-readable.
+
+Plain mode is forced when stdout is not a TTY, when `NO_COLOR` is set, when
+`TERM=dumb`, or explicitly with `UI_PLAIN=1`.
+
+See the whole visual language without deploying anything:
+
+```bash
+./scripts/lib-ui.sh --demo      # or: make demo
+```
+
+## Experimental features (explicitly NOT verified yet)
+
+Everything in the standard deploy is configuration we have either verified
+or inherited from known-good practice. One feature is **source-verified but
+NOT hardware-verified**, and it is off unless you opt in:
+
+- **Session affinity** — pins a user's session to one worker node so the
+  node's prefix cache stays warm across their turns (~45–60 s of prefill
+  skipped per turn for a 100K-token coding-agent context). LiteLLM
+  implements this as a router pre-call check; it is proven against plain
+  HTTP endpoints in litellm#47482, but nobody has run it on this kit.
+
+To test it:
+
+1. Set in `inventory.yaml`:
+
+   ```yaml
+   lab:
+     gateway:
+       experimental_session_affinity: true
+   ```
+
+2. Redeploy the hub. The generated `generated/litellm-config.yaml` will
+   contain `optional_pre_call_checks: [session_affinity]` under
+   `router_settings` (plus `allowed_fails: 0` — a failing node repins
+   immediately instead of retrying into a dead pin).
+3. Run the verification script from a machine that can reach the LiteLLM
+   port AND each worker's vLLM port directly (run it ON the hub for the
+   vLLM metrics to be reachable):
+
+   ```bash
+   ./scripts/test-experimental.sh --base-url http://<hub-ip>:4000
+   ```
+
+4. Record the output. **PASS on every check = promote the feature** (and
+   flip this doc). **FAIL = fall back**: set the flag to `false`, redeploy —
+   plain round-robin routing remains fully functional. Never leave it
+   enabled with a failing verification.
+
+Claude Code, Codex and OpenCode send session headers automatically; no
+client configuration is needed for affinity. Requests without a session ID
+round-robin as usual.
 
 ## Undo it
 
@@ -140,6 +242,12 @@ The default model is set in a reviewed, small file,
 length, parser settings, memory share, concurrency. To serve a different
 model, copy a recipe, edit the values, and pick the new name at the recipe
 prompt. You never edit deploy scripts to add a model.
+
+`gpu_memory_utilization`. The default recipe also pins
+`--enable-prefix-caching` explicitly: vLLM v1 has it on by default, but the
+pin means a future vLLM bump or default flip cannot silently disable the
+single biggest lever for agentic load (turn 2+ skips re-prefill of the whole
+context). `verify.sh` and `benchmark.sh` both check it stayed on.
 
 ## When something breaks
 
@@ -168,6 +276,10 @@ inventory.yaml                one file listing every node, role, IP, model
 infrastructure/deploy.sh      the only deploy entry point
 infrastructure/docker-compose.hub.yml   hub containers (LiteLLM + Postgres)
 scripts/verify.sh             pass/fail checks, secrets never printed
+scripts/benchmark.sh          verdict-based load benchmark, JSON artifacts
+scripts/issue-key.sh          issue scoped virtual keys for real users
+scripts/test-experimental.sh  hardware verification for opt-in features
+scripts/lib-ui.sh             shared terminal UX layer (see: --demo)
 scripts/rollback.sh           per-node teardown
 recipes/                      per-model serving flags (reviewed files)
 generated/                    written by deploy.sh, never edit by hand

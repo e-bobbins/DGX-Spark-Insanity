@@ -1,0 +1,9 @@
+# Project-local Vibe configuration (DGX-Spark-Insanity)
+
+# Code knowledge graph (graphify). Build/refresh with: graphify update .
+# Query in-session with: graphify query/explain/path (CLI) or the MCP tools.
+[[mcp_servers]]
+name = "graphify"
+transport = "stdio"
+command = "graphify-mcp"
+args = ["--transport", "stdio", "graphify-out/graph.json"]
